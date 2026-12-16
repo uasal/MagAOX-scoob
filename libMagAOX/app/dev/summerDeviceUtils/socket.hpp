@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic> // for std::atomic
 #include <sstream> // for stringstreams
 
 #include "binaryUart.hpp"
@@ -16,9 +17,14 @@ struct SocketBinaryUartCallbacks : public BinaryUartCallbacks
 	SocketBinaryUartCallbacks() { }
 	virtual ~SocketBinaryUartCallbacks() { }
 
+	/// Number of packets rejected for a bad CRC, length or framing.
+	std::atomic<uint64_t> InvalidPacketCount{0};
+
 	//Malformed/corrupted packet handler:
 	virtual void InvalidPacket(const uint8_t* Buffer, const size_t& BufferLen)
 	{
+		++InvalidPacketCount;
+
 		if ( (NULL == Buffer) || (BufferLen < 1) )
 		{ 
 			// std::ostringstream oss;

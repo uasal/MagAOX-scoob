@@ -189,6 +189,71 @@ SCENARIO( "Configuration register replies", "[fsmCtrl]" )
     }
 }
 
+/// Packets are built and accepted with the fsm's CRC, which does not cover the start token
+/** The expected CRCs are from the fsm firmware's CRC32BZIP2 function.
+ */
+SCENARIO( "Packet CRC", "[fsmCtrl]" )
+{
+    dev::CGraphPacket packet;
+    uint8_t buffer[64] = {0};
+
+    // The CRC is followed by the 4-byte end token
+    auto storedCRC = [&buffer](size_t len) { uint32_t crc; memcpy(&crc, buffer + len - 8, sizeof(crc)); return crc; };
+
+    GIVEN("An ADC query, which has no payload")
+    {
+        size_t len = packet.MakePacket(buffer, sizeof(buffer), nullptr, CGraphPayloadTypeFSMAdcs, 0);
+
+        REQUIRE(len == 16);
+        REQUIRE(storedCRC(len) == 0x6399000A);
+        REQUIRE(packet.IsValid(buffer, len, 0));
+    }
+
+    GIVEN("A DAC command with three setpoints")
+    {
+        uint32_t dacs[3] = {0x111111, 0x222222, 0x333333};
+        size_t len = packet.MakePacket(buffer, sizeof(buffer), dacs, CGraphPayloadTypeFSMDacs, sizeof(dacs));
+
+        REQUIRE(len == 28);
+        REQUIRE(storedCRC(len) == 0x69D6F6EF);
+        REQUIRE(packet.IsValid(buffer, len, 0));
+
+        WHEN("The packet does not start at the beginning of the buffer")
+        {
+            memmove(buffer + 3, buffer, len);
+            REQUIRE(packet.IsValid(buffer, len + 3, 3));
+        }
+
+        WHEN("The CRC also covers the start token")
+        {
+            uint32_t oldCRC = 0xEE5D30D4;
+            memcpy(buffer + len - 8, &oldCRC, sizeof(oldCRC));
+            REQUIRE_FALSE(packet.IsValid(buffer, len, 0));
+        }
+
+        WHEN("A type, length or payload byte is corrupted")
+        {
+            for (size_t i = 4; i < len - 8; ++i)
+            {
+                buffer[i] ^= 0x01;
+                REQUIRE_FALSE(packet.IsValid(buffer, len, 0));
+                buffer[i] ^= 0x01;
+            }
+        }
+    }
+}
+
+/// Rejected packets are counted
+SCENARIO( "Invalid packet count", "[fsmCtrl]" )
+{
+    dev::SocketBinaryUartCallbacks callbacks;
+    uint8_t buffer[16] = {0};
+
+    callbacks.InvalidPacket(buffer, sizeof(buffer));
+    callbacks.InvalidPacket(buffer, sizeof(buffer));
+
+    REQUIRE(callbacks.InvalidPacketCount.load() == 2);
+}
 
 
 // SCENARIO("")

@@ -84,6 +84,7 @@ namespace MagAOX
       const double ADC_MAX_RATE = 500.0;     ///< Hard upper limit on the ADC stream polling rate [Hz]
       const double ADC_REPLY_TIMEOUT = 0.050; ///< Time to wait for an ADC reply before skipping the frame [s]
       const double CONFIG_REPLY_TIMEOUT = 0.200; ///< Time to wait for a configuration register reply [s]
+      const double INVALID_PACKET_LOG_INTERVAL = 10.0; ///< Minimum time between invalid packet warnings [s]
       ///@}
 
       /** \name Configurable Parameters
@@ -169,6 +170,9 @@ namespace MagAOX
       /** Acquire after m_indiMutex; never acquire m_indiMutex while holding this.
        */
       std::mutex m_serialMutex;
+
+      uint64_t m_invalidPacketsLogged{0}; ///< Invalid packets already included in a warning. Protected by m_serialMutex.
+      std::chrono::steady_clock::time_point m_invalidPacketLogTime; ///< Time of the last invalid packet warning. Protected by m_serialMutex.
 
       std::thread m_adcThread; ///< The ADC polling thread.
       bool m_adcThreadInit{true}; ///< Synchronizer so the ADC thread waits until threadStart has finished initializing it.
@@ -409,6 +413,11 @@ namespace MagAOX
        * Does not update INDI or the m_adc and m_dac members.
        */
       void lockedRawReceive();
+
+      /// Log a warning if packets from the fsm were rejected since the last warning.
+      /** Logs at most once per INVALID_PACKET_LOG_INTERVAL. Call while holding m_serialMutex.
+       */
+      void reportInvalidPackets();
 
       /// Wait for a reply to a query, processing input until the query's reply counter changes.
       /** The serial lock is only held while processing input, not while waiting between checks.
@@ -1119,6 +1128,27 @@ namespace MagAOX
     {
       std::lock_guard<std::mutex> lock(m_serialMutex);
       dev::summerDevice<fsmCtrl>::receive();
+      reportInvalidPackets();
+    }
+
+    void fsmCtrl::reportInvalidPackets()
+    {
+      uint64_t count = PacketCallbacks.InvalidPacketCount.load();
+      if (count == m_invalidPacketsLogged)
+      {
+        return;
+      }
+
+      auto now = std::chrono::steady_clock::now();
+      if (m_invalidPacketsLogged > 0 && std::chrono::duration<double>(now - m_invalidPacketLogTime).count() < INVALID_PACKET_LOG_INTERVAL)
+      {
+        return;
+      }
+
+      log<software_warning>({__FILE__, __LINE__, "rejected " + std::to_string(count - m_invalidPacketsLogged) + " invalid packet(s) from the fsm (bad CRC, length or framing)"});
+
+      m_invalidPacketsLogged = count;
+      m_invalidPacketLogTime = now;
     }
 
     int fsmCtrl::waitForReply(const std::atomic<uint64_t> &counter, uint64_t startCount, double timeout)

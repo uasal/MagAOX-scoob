@@ -68,6 +68,14 @@ public:
 	CGraphPacket() { }
 	virtual ~CGraphPacket() { }
 
+	/// Calculate the CRC of a packet, which covers PayloadType, PayloadLen and the payload, but not the start token.
+	static uint32_t PacketCRC(const uint8_t* Packet /**< [in] the packet, beginning with its start token */,
+	                          const size_t PayloadLen /**< [in] the payload length in bytes */)
+	{
+		const size_t TokenLen = sizeof(CGraphMagikPacketStartToken);
+		return(CRC32(&(Packet[TokenLen]), (sizeof(CGraphPacketHeader) - TokenLen) + PayloadLen));
+	}
+
 	virtual bool FindPacketStart(const uint8_t* Buffer, const size_t BufferLen, size_t& Offset) const
 	{
 		for (size_t i = 0; i < (BufferLen - sizeof(uint32_t)); i++) { if (CGraphMagikPacketStartToken == *((uint32_t*)&(Buffer[i]))) { Offset = i; return(true); } }
@@ -116,7 +124,7 @@ public:
 		if (CGraphMagikPacketStartToken != Header->PacketStartToken) { return(false); }
 		const CGraphPacketFooter* Footer = reinterpret_cast<const CGraphPacketFooter*>(&(Buffer[PacketStartPos + sizeof(CGraphPacketHeader) + Header->PayloadLen]));
 		if (CGraphMagikPacketEndToken != Footer->PacketEndToken) { return(false); }
-		uint32_t CRC = CRC32((uint8_t*)Header, sizeof(CGraphPacketHeader) + Header->PayloadLen);
+		uint32_t CRC = PacketCRC(&(Buffer[PacketStartPos]), Header->PayloadLen);
 		if (CRC != Footer->CRC32) { return(false); }
 		return(true);
 	}
@@ -130,7 +138,7 @@ public:
 		memcpy(Buffer, &Header, sizeof(CGraphPacketHeader));
 		if (NULL != Payload) { memcpy(&(Buffer[sizeof(CGraphPacketHeader)]), Payload, PayloadLen); }
 		CGraphPacketFooter* Footer = reinterpret_cast<CGraphPacketFooter*>(&(Buffer[sizeof(CGraphPacketHeader) + PayloadLen]));
-		uint32_t CRC = CRC32(Buffer, sizeof(CGraphPacketHeader) + PayloadLen);
+		uint32_t CRC = PacketCRC(Buffer, PayloadLen);
 		Footer->CRC32 = CRC;
 		Footer->PacketEndToken = CGraphMagikPacketEndToken;
 		return(sizeof(CGraphPacketHeader) + PayloadLen + sizeof(CGraphPacketFooter));
